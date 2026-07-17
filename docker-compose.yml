@@ -1,0 +1,61 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pipeline
+      POSTGRES_PASSWORD: pipeline
+      POSTGRES_DB: pipeline
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pipeline -d pipeline"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  source-api:
+    build: ./source-api
+    environment:
+      SEED: "42"
+      TOTAL_RECORDS: "5000"
+      PAGE_SIZE: "200"
+      FAIL_RATE: "0.15"
+      MALFORMED_RATE: "0.03"
+      DUPLICATE_RATE: "0.02"
+      RATE_LIMIT_CAPACITY: "5"
+      RATE_LIMIT_REFILL_PER_SECOND: "2"
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  etl-worker:
+    build: ./etl-worker
+    environment:
+      SOURCE_URL: http://source-api:8000
+      DATABASE_URL: postgresql://pipeline:pipeline@postgres:5432/pipeline
+      POLL_INTERVAL_SECONDS: "15"
+      SOURCE_NAME: source-api
+      HTTP_MAX_ATTEMPTS: "6"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      source-api:
+        condition: service_healthy
+
+  stats-api:
+    build: ./stats-api
+    environment:
+      DATABASE_URL: postgresql://pipeline:pipeline@postgres:5432/pipeline
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
